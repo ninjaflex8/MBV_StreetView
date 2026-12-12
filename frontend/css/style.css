@@ -512,6 +512,9 @@ input:focus, textarea:focus, select:focus { outline: 3px solid var(--color-accen
 :root[data-theme="dark"] .order-card, :root[data-theme="dark"] .orders-panel,
 :root[data-theme="dark"] .admin-access-message { background: var(--color-surface); }
 :root[data-theme="dark"] .admin-confirm-dialog { border-color: var(--color-border); color: var(--color-primary); background: var(--color-surface); }
+:root[data-theme="dark"] .admin-confirm-actions .admin-danger-button { border-color: #A83F35; color: #FFFFFF; background: #A83F35; }
+:root[data-theme="dark"] .admin-confirm-actions .admin-danger-button:hover { border-color: #872F28; color: #FFFFFF; background: #872F28; }
+:root[data-theme="dark"] .admin-confirm-actions .admin-danger-button:focus-visible { outline: 3px solid #F0A29D; outline-offset: 3px; }
 :root[data-theme="dark"] .admin-confirm-icon { background: rgba(177,138,255,.14); }
 :root[data-theme="dark"] .admin-page { background-color: #17151B; background-image: radial-gradient(ellipse at 88% 7%, rgba(177,138,255,.09), transparent 32rem), radial-gradient(ellipse at 8% 82%, rgba(169,150,119,.06), transparent 34rem); }
 :root[data-theme="dark"] .metric-card { background: #292630; }

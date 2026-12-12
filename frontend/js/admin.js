@@ -36,11 +36,11 @@
     confirmDialogMessage.textContent = details;
     confirmDialogAccept.textContent = confirmLabel;
     confirmDialogAccept.classList.toggle("admin-danger-button", danger);
-    confirmDialogElement.showModal();
     return new Promise(resolve => {
       confirmDialogElement.addEventListener("close", () => {
         resolve(confirmDialogElement.returnValue === "confirm");
       }, { once: true });
+      confirmDialogElement.showModal();
     });
   }
 
@@ -274,30 +274,27 @@
         remove.addEventListener("click", async () => {
           const confirmation = await confirmAction({
             title: `Excluir produto #${product.id}?`,
-            message: `Confirme a exclusão permanente de "${product.nome}" (ID ${product.id}). Esta ação não pode ser desfeita.`,
-            confirmLabel: "Excluir produto",
+            message: `A exclusão permanente de "${product.nome}" (ID ${product.id}) também apagará o histórico de estoque e os pedidos que contenham este produto, inclusive outros itens desses pedidos. Esta ação não pode ser desfeita.`,
+            confirmLabel: "Apagar registros e excluir",
             danger: true
           });
           if (!confirmation) return;
-          const confirmRelatedRecords = await confirmAction({
-            title: "Apagar também os registros vinculados?",
-            message: `A exclusão removerá permanentemente o histórico de estoque e todos os pedidos que contenham "${product.nome}" (ID ${product.id}), inclusive outros itens que estejam nesses pedidos. Não será possível recuperar esses dados.`,
-            confirmLabel: "Apagar tudo e excluir",
-            danger: true
-          });
-          if (!confirmRelatedRecords) return;
+          remove.disabled = true;
+          remove.textContent = "Excluindo...";
           try {
             await api(`/admin/produtos/${product.id}`, { method: "DELETE" });
-           produtos = produtos.filter(item => item.id !== product.id);
-           renderProducts();
-           showMessage(`"${product.nome}" (ID ${product.id}) foi excluído definitivamente.`);
-           try {
-             await Promise.all([loadProducts(), loadDashboard()]);
-           } catch (error) {
-             showMessage(`Produto excluído da tela, mas não foi possível atualizar os dados: ${error.message}`, true);
-           }
+            produtos = produtos.filter(item => item.id !== product.id);
+            renderProducts();
+            showMessage(`"${product.nome}" (ID ${product.id}) foi excluído definitivamente.`);
+            try {
+              await Promise.all([loadProducts(), loadDashboard()]);
+            } catch (error) {
+              showMessage(`Produto excluído da tela, mas não foi possível atualizar os dados: ${error.message}`, true);
+            }
           } catch (error) {
-           showMessage(`"${product.nome}" (ID ${product.id}): ${error.message}`, true);
+            remove.disabled = false;
+            remove.textContent = "Excluir definitivamente";
+            showMessage(`Não foi possível excluir "${product.nome}" (ID ${product.id}): ${error.message}`, true);
           }
         });
         actions.append(remove);
