@@ -1,5 +1,7 @@
 # Levantamento — Menu administrativo + Cadastro/Listagem de produtos
 
+> **⚠ Documento histórico / desatualizado (2026-12-10):** este levantamento descreve o estado do projeto antes da implementação da área administrativa. Hoje já existem tela de admin, perfis validados no backend e catálogo dinâmico via API — as afirmações de que "não existe tela admin", "perfil ignorado" ou "catálogo estático" não valem mais. Mantenha este arquivo apenas como registro histórico; não o use como referência do estado atual.
+>
 > **Status:** levantamento original concluído; o apêndice de implementação no fim registra as decisões e mudanças posteriores. As seções de diagnóstico descrevem o estado observado antes da implementação.
 
 ## 1. Requisito

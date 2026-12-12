@@ -2,7 +2,9 @@
   "use strict";
 
   const storageKey = "mbvTheme";
-  const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  const mediaQuery = window.matchMedia
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : { matches: false };
   const themes = ["system", "light", "dark"];
   const icons = {
     system: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8m-4-4v4"></path></svg>',
@@ -44,9 +46,14 @@
   }
 
   applyTheme();
-  mediaQuery.addEventListener("change", () => {
+  const handleColorSchemeChange = () => {
     if (mode === "system") applyTheme();
-  });
+  };
+  if (typeof mediaQuery.addEventListener === "function") {
+    mediaQuery.addEventListener("change", handleColorSchemeChange);
+  } else if (typeof mediaQuery.addListener === "function") {
+    mediaQuery.addListener(handleColorSchemeChange);
+  }
 
   function createIcon(markup) {
     const wrapper = document.createElement("span");

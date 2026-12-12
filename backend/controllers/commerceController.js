@@ -72,7 +72,8 @@ function validarProduto(body, parcial = false) {
     if (imagemUrl) {
       const uploadLocalValido = /^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(imagemUrl);
       const imagemLegadaValida = /^imagens\/[a-zA-Z0-9_.-]+$/.test(imagemUrl);
-      if (!uploadLocalValido && !imagemLegadaValida) {
+      const imagemLegadaComBarraValida = /^\/imagens\/[a-zA-Z0-9_.-]+$/.test(imagemUrl);
+      if (!uploadLocalValido && !imagemLegadaValida && !imagemLegadaComBarraValida) {
         try {
           const url = new URL(imagemUrl);
           if (!["http:", "https:"].includes(url.protocol)) throw new Error("Protocolo não permitido.");
@@ -472,26 +473,34 @@ exports.excluirProduto = async (req, res) => {
         "SELECT id FROM variacoes_produtos WHERE produto_id = ? FOR UPDATE",
         [Number(req.params.id)]
     );
-    const [historico] = await conn.query(
-        `SELECT v.id
-         FROM variacoes_produtos v
+    const [itensRelacionados] = await conn.query(
+        `SELECT i.pedido_id AS pedidoId
+         FROM itens_pedido i
+         JOIN variacoes_produtos v ON v.id = i.variacao_id
          WHERE v.produto_id = ?
-           AND (
-             EXISTS (SELECT 1 FROM itens_pedido i WHERE i.variacao_id = v.id)
-             OR EXISTS (SELECT 1 FROM movimentacoes_estoque m WHERE m.variacao_id = v.id)
-           )
-         LIMIT 1`,
+         FOR UPDATE`,
         [Number(req.params.id)]
     );
-    if (historico.length) {
-      await reverterTransacao(conn);
-      return enviarErro(
-          res,
-          409,
-          "O produto possui pedidos ou histórico de estoque vinculado e não pode ser excluído."
+    const pedidosRelacionados = [...new Set(itensRelacionados.map(item => Number(item.pedidoId)))];
+    if (pedidosRelacionados.length) {
+      const placeholders = pedidosRelacionados.map(() => "?").join(", ");
+      await conn.query(
+          `SELECT id FROM pedidos WHERE id IN (${placeholders}) FOR UPDATE`,
+          pedidosRelacionados
       );
     }
-
+    await conn.query(
+        `DELETE m
+         FROM movimentacoes_estoque m
+         JOIN variacoes_produtos v ON v.id = m.variacao_id
+         WHERE v.produto_id = ?`,
+        [Number(req.params.id)]
+    );
+    for (const pedidoId of pedidosRelacionados) {
+      await conn.query("DELETE FROM movimentacoes_estoque WHERE pedido_id = ?", [pedidoId]);
+      await conn.query("DELETE FROM itens_pedido WHERE pedido_id = ?", [pedidoId]);
+      await conn.query("DELETE FROM pedidos WHERE id = ?", [pedidoId]);
+    }
     await conn.query("DELETE FROM variacoes_produtos WHERE produto_id = ?", [Number(req.params.id)]);
     const [result] = await conn.query(
         "DELETE FROM produtos WHERE id = ? AND ativo = 0",
@@ -736,8 +745,21 @@ exports.dashboard = async (_req, res) => {
   }
 };
 
-exports.listarMovimentacoes = async (_req, res) => {
+exports.listarMovimentacoes = async (req, res) => {
+  const pagina = req.query.pagina === undefined ? 1 : Number(req.query.pagina);
+  const limite = req.query.limite === undefined ? 100 : Number(req.query.limite);
+  if (!Number.isSafeInteger(pagina) || pagina < 1
+      || !Number.isSafeInteger(limite) || limite < 1 || limite > 100) {
+    return enviarErro(res, 400, "Parâmetros de paginação inválidos.");
+  }
+  const deslocamento = (pagina - 1) * limite;
+  if (!Number.isSafeInteger(deslocamento)) {
+    return enviarErro(res, 400, "Parâmetros de paginação inválidos.");
+  }
   try {
+    const [[{ total }]] = await db.promise().query(
+        "SELECT COUNT(*) AS total FROM movimentacoes_estoque"
+    );
     const [movimentacoes] = await db.promise().query(
         `SELECT m.id, m.tipo, m.quantidade, m.estoque_anterior AS estoqueAnterior,
                 m.estoque_posterior AS estoquePosterior, m.observacao, m.criado_em AS criadoEm,
@@ -747,9 +769,17 @@ exports.listarMovimentacoes = async (_req, res) => {
          JOIN produtos p ON p.id = v.produto_id
          LEFT JOIN usuarios u ON u.id = m.usuario_id
          ORDER BY m.id DESC
-         LIMIT 100`
+         LIMIT ? OFFSET ?`,
+        [limite, deslocamento]
     );
-    return res.status(200).json({ movimentacoes });
+    const totalMovimentacoes = Number(total);
+    return res.status(200).json({
+      movimentacoes,
+      pagina,
+      limite,
+      total: totalMovimentacoes,
+      totalPaginas: Math.ceil(totalMovimentacoes / limite)
+    });
   } catch (err) {
     console.error("Erro ao listar movimentações:", err.code || err.message);
     return enviarErro(res, 500, "Não foi possível carregar o histórico de estoque.");
@@ -929,6 +959,66 @@ exports.listarPedidos = async (req, res) => {
   } catch (err) {
     console.error("Erro ao listar pedidos:", err.code || err.message);
     return enviarErro(res, 500, "Não foi possível carregar os pedidos.");
+  }
+};
+
+exports.cancelarPedido = async (req, res) => {
+  if (!inteiroPositivo(req.params.id)) return enviarErro(res, 400, "Identificador de pedido inválido.");
+  let conn;
+  try {
+    conn = await db.promise().getConnection();
+    await conn.beginTransaction();
+    const [pedidos] = await conn.query("SELECT id, status FROM pedidos WHERE id = ? FOR UPDATE", [Number(req.params.id)]);
+    if (!pedidos.length) {
+      await reverterTransacao(conn);
+      return enviarErro(res, 404, "Pedido não encontrado.");
+    }
+    if (pedidos[0].status === "cancelado") {
+      await reverterTransacao(conn);
+      return enviarErro(res, 409, "O pedido já está cancelado.");
+    }
+    if (pedidos[0].status === "confirmado") {
+      // Estorna o estoque baixado na confirmação. O tipo 'entrada' é um dos
+      // valores válidos do ENUM de movimentacoes_estoque (não existe um tipo
+      // próprio de cancelamento no schema); o pedido_id e a observação
+      // identificam o estorno. A UNIQUE (pedido_id, variacao_id, tipo)
+      // impede estornar o mesmo item duas vezes.
+      const [itens] = await conn.query(
+          "SELECT variacao_id AS variacaoId, quantidade FROM itens_pedido WHERE pedido_id = ? ORDER BY variacao_id FOR UPDATE",
+          [Number(req.params.id)]
+      );
+      for (const item of itens) {
+        const [variacoes] = await conn.query(
+            "SELECT estoque FROM variacoes_produtos WHERE id = ? FOR UPDATE",
+            [item.variacaoId]
+        );
+        if (!variacoes.length) {
+          await reverterTransacao(conn);
+          return enviarErro(res, 409, "Variação do pedido não encontrada para estornar o estoque.");
+        }
+        const anterior = Number(variacoes[0].estoque);
+        const quantidade = Number(item.quantidade);
+        const posterior = anterior + quantidade;
+        await conn.query("UPDATE variacoes_produtos SET estoque = ? WHERE id = ?", [posterior, item.variacaoId]);
+        await conn.query(
+            `INSERT INTO movimentacoes_estoque
+             (variacao_id, usuario_id, pedido_id, tipo, quantidade, estoque_anterior, estoque_posterior, observacao)
+             VALUES (?, ?, ?, 'entrada', ?, ?, ?, 'Estorno no cancelamento administrativo do pedido')`,
+            [item.variacaoId, req.usuario.id, Number(req.params.id), quantidade, anterior, posterior]
+        );
+      }
+    }
+    // Pedido pendente nunca baixou estoque: só muda o status.
+    await conn.query("UPDATE pedidos SET status = 'cancelado' WHERE id = ?", [Number(req.params.id)]);
+    await conn.commit();
+    return res.status(200).json({ message: "Pedido cancelado.", status: "cancelado" });
+  } catch (err) {
+    await reverterTransacao(conn);
+    if (err.code === "ER_DUP_ENTRY") return enviarErro(res, 409, "O estorno de estoque deste pedido já foi registrado.");
+    console.error("Erro ao cancelar pedido:", err.code || err.message);
+    return enviarErro(res, 500, "Não foi possível cancelar o pedido.");
+  } finally {
+    if (conn) conn.release();
   }
 };
 

@@ -20,8 +20,44 @@
     currency: "BRL"
   });
   let product = null;
+  let staticFallback = false;
   let toastTimer = null;
   let toastHideTimer = null;
+
+  // Produto estático (js/static-catalog.js) normalizado para o formato da
+  // API, sem variações: a página renderiza, mas sem estoque inventado.
+  function staticProductForSlug(slugValue) {
+    const entry = (window.MBV_STATIC_PRODUCTS || []).find(item =>
+      item.id === slugValue || item.slug === slugValue
+    );
+    if (!entry) return null;
+    return {
+      slug: entry.id,
+      nome: entry.nome,
+      preco: entry.preco,
+      imagemUrl: entry.imagem,
+      descricao: entry.descricao || "",
+      categoria: entry.categoria || { slug: "geral", nome: "MBV" },
+      controlaTamanho: entry.controlaTamanho !== false,
+      variacoes: []
+    };
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.style.position = "fixed";
+    field.style.opacity = "0";
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand("copy");
+    field.remove();
+    if (!copied) throw new Error("Não foi possível copiar automaticamente.");
+  }
 
   function showMessage(message, isError = false) {
     status.textContent = message;
@@ -109,7 +145,10 @@
 
     const variation = selectedVariation();
     const hasStock = availableVariations().length > 0;
-    if (!hasStock) {
+    if (staticFallback) {
+      document.getElementById("productAvailability").textContent =
+        "Estoque indisponível — confirme com a loja.";
+    } else if (!hasStock) {
       document.getElementById("productAvailability").textContent =
         "Este produto está temporariamente sem estoque.";
     } else if (variation) {
@@ -137,7 +176,7 @@
 
   function resolveImageUrl(imageUrl) {
     if (typeof imageUrl !== "string" || !imageUrl) return "../imagens/Logo_MBV.png";
-    if (imageUrl.startsWith("/uploads/")) {
+    if (imageUrl.startsWith("/uploads/") || imageUrl.startsWith("/imagens/")) {
       return new URL(imageUrl, window.MBV_API_URL).href;
     }
     const resolved = new URL(
@@ -229,8 +268,9 @@
     showToast("Seu produto foi adicionado à sacola!");
   }
 
-  function renderProduct(entry) {
+  function renderProduct(entry, options = {}) {
     product = entry;
+    staticFallback = Boolean(options.staticFallback);
     document.title = `${product.nome} | MBV StreetView`;
     document.getElementById("productBreadcrumbName").textContent = product.nome;
     document.getElementById("productCategory").textContent =
@@ -274,6 +314,25 @@
       updateSelection("quantity");
     });
     document.getElementById("productPurchaseForm").addEventListener("submit", addToCart);
+    if (staticFallback) {
+      // Sem API não há variação válida: compra bloqueada, mas o resumo
+      // estático continua copiável para confirmar com a loja.
+      feedback.textContent = "Estoque indisponível — confirme com a loja.";
+      const copyButton = document.createElement("button");
+      copyButton.type = "button";
+      copyButton.className = "button button-dark product-purchase-button";
+      copyButton.textContent = "Copiar resumo do produto";
+      copyButton.addEventListener("click", async () => {
+        const summary = `${product.nome} — ${money(product.preco)}\nEstoque indisponível — confirme com a loja.\nFrete e pagamento a combinar com a loja.`;
+        try {
+          await copyText(summary);
+          feedback.textContent = "Resumo copiado. Envie-o ao atendimento da MBV para confirmar o estoque.";
+        } catch (_) {
+          feedback.textContent = "Não foi possível copiar. Tente novamente em uma página segura.";
+        }
+      });
+      document.getElementById("productPurchaseForm").after(copyButton);
+    }
     updateSelection();
     details.hidden = false;
     status.hidden = true;
@@ -281,6 +340,17 @@
 
   async function loadProduct() {
     if (!slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+      showMessage("Produto não encontrado. Volte à loja e escolha uma peça do catálogo.", true);
+      return;
+    }
+    await (window.MBV_API_READY || Promise.resolve());
+    const staticProduct = staticProductForSlug(slug);
+    if (!window.MBV_API_CONFIGURADA) {
+      if (staticProduct) {
+        renderProduct(staticProduct, { staticFallback: true });
+        updateCartCount();
+        return;
+      }
       showMessage("Produto não encontrado. Volte à loja e escolha uma peça do catálogo.", true);
       return;
     }
@@ -302,10 +372,17 @@
       renderProduct(selectedProduct);
       updateCartCount();
     } catch (error) {
-      showMessage(
-        `Não foi possível carregar este produto. ${error.message || "Verifique sua conexão e tente novamente."}`,
-        true
-      );
+      // API fora do ar: renderiza o produto estático com aviso de estoque,
+      // sem inventar variações. Sem dado estático, mostra o erro específico.
+      if (staticProduct) {
+        renderProduct(staticProduct, { staticFallback: true });
+        updateCartCount();
+        return;
+      }
+      const detail = window.MBV_API_CONNECTION_ERROR_MESSAGE
+          ? window.MBV_API_CONNECTION_ERROR_MESSAGE(error)
+          : (error.message || "Verifique sua conexão e tente novamente.");
+      showMessage(`Não foi possível carregar este produto. ${detail}`, true);
     }
   }
 

@@ -12,6 +12,7 @@
 
 <body class="store-page">
 <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+<noscript><p class="noscript-notice">Esta loja precisa de JavaScript ativado para funcionar: sem ele não é possível ver os detalhes dos produtos, entrar na conta, usar a sacola ou criar pedidos. Ative o JavaScript no navegador e recarregue a página.</p></noscript>
 <div class="announcement-bar">
   <span>MBV STREETVIEW / DROP 01</span>
   <span>Vista sua identidade. Sem pedir licença.</span>
@@ -95,22 +96,30 @@
       </div>
 
       <div class="hero-meta">
-        <span>01 — 08 / PEÇAS SELECIONADAS</span>
+        <span>01 — <span data-carousel-total>08</span> / PEÇAS SELECIONADAS</span>
         <span>FEITO PARA SAIR DO ÓBVIO</span>
       </div>
     </div>
 
     <div class="hero-visual">
       <div class="hero-image-frame" id="heroCarousel" data-carousel data-image-base="imagens/" role="region" aria-roledescription="carrossel" aria-label="Destaques da coleção MBV">
-        <img
-                data-carousel-image
-                src="imagens/camisa_brooklyn.jpg"
-                alt="Camiseta Brooklyn da coleção MBV StreetView"
+        <a
+                class="carousel-product-link"
+                data-carousel-link
+                href="pages/produto.html?slug=brooklyn"
+                aria-label="Ver Camiseta Brooklyn da coleção MBV StreetView"
         >
+          <img
+                  data-carousel-image
+                  src="imagens/camisa_brooklyn.jpg"
+                  alt="Camiseta Brooklyn da coleção MBV StreetView"
+          >
+        </a>
         <span class="image-index" data-carousel-count aria-hidden="true">MBV / 001</span>
         <span class="image-stamp">STREET<br>UNIFORM</span>
         <button class="carousel-control carousel-previous" data-carousel-previous type="button" aria-label="Ver imagem anterior do destaque">‹</button>
         <button class="carousel-control carousel-next" data-carousel-next type="button" aria-label="Ver próxima imagem do destaque">›</button>
+        <button class="carousel-toggle" data-carousel-toggle type="button" aria-pressed="false" aria-label="Pausar apresentação">❚❚</button>
         <div class="carousel-progress" data-carousel-progress role="progressbar" aria-label="Tempo até a próxima imagem" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
       </div>
       <p class="visually-hidden" data-carousel-status role="status" aria-live="polite" aria-atomic="true"></p>
@@ -535,6 +544,7 @@
 </aside>
 
 <script src="js/config.js"></script>
+<script src="js/static-catalog.js"></script>
 <script src="js/carousel.js"></script>
 <script src="js/store.js"></script>
 
@@ -561,7 +571,7 @@
     function showLoggedIn(name, perfil) {
       userButton.hidden = false;
       userButton.textContent = "Olá, " + (name || "cliente");
-      userButton.href = "#";
+      userButton.href = "pages/pedidos.html";
       logoutButton.hidden = false;
       adminPanelLink.hidden = perfil !== "admin";
     }
@@ -589,13 +599,18 @@
       return;
     }
 
-    fetch(`${window.MBV_API_URL}/auth/me`, {
-      method: "GET",
-      headers: {
-        Authorization: "Bearer " + authToken,
-        ...window.MBV_API_HEADERS
+    (window.MBV_API_READY || Promise.resolve()).then(() => {
+      if (!window.MBV_API_CONFIGURADA) {
+        showSessionUnavailable();
+        return;
       }
-    })
+      fetch(`${window.MBV_API_URL}/auth/me`, {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer " + authToken,
+          ...window.MBV_API_HEADERS
+        }
+      })
             .then(async (response) => {
               if (response.status === 401) {
                 clearSession();
@@ -617,6 +632,7 @@
             .catch(() => {
               showSessionUnavailable();
             });
+    });
   })();
 </script>
 </body>

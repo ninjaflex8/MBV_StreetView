@@ -4,8 +4,12 @@ const { test } = require("node:test");
 const variacoesInseridas = [];
 const produtosInseridos = [];
 const produtosExcluidos = [];
+const pedidosExcluidos = [];
+const historicosExcluidos = [];
 let proximoProdutoId = 1;
 let consultaResumoDashboard = "";
+let consultaMovimentacoes = "";
+let parametrosMovimentacoes = [];
 let controlarTamanhoDaVariacao = true;
 let tamanhosExistentes = [];
 let produtoAtivoParaExclusao = 0;
@@ -25,8 +29,25 @@ const conexao = {
         if (/SELECT id FROM variacoes_produtos WHERE produto_id = \? FOR UPDATE/i.test(sql)) {
             return [tamanhosExistentes.map((_tamanho, index) => ({ id: index + 1 })), []];
         }
-        if (/FROM variacoes_produtos v/i.test(sql) && /itens_pedido/i.test(sql)) {
-            return [produtoTemHistorico ? [{ id: 1 }] : [], []];
+        if (/SELECT i\.pedido_id AS pedidoId/i.test(sql)) {
+            return [produtoTemHistorico ? [{ pedidoId: 7 }, { pedidoId: 7 }] : [], []];
+        }
+        if (/SELECT id FROM pedidos WHERE id IN/i.test(sql)) return [[], []];
+        if (/DELETE m\s+FROM movimentacoes_estoque/i.test(sql)) {
+            historicosExcluidos.push({ produtoId: parametros[0] });
+            return [{ affectedRows: produtoTemHistorico ? 3 : 0 }, []];
+        }
+        if (/DELETE FROM movimentacoes_estoque WHERE pedido_id/i.test(sql)) {
+            historicosExcluidos.push({ pedidoId: parametros[0] });
+            return [{ affectedRows: 1 }, []];
+        }
+        if (/DELETE FROM itens_pedido WHERE pedido_id/i.test(sql)) {
+            historicosExcluidos.push({ itensPedidoId: parametros[0] });
+            return [{ affectedRows: 1 }, []];
+        }
+        if (/DELETE FROM pedidos WHERE id/i.test(sql)) {
+            pedidosExcluidos.push(parametros[0]);
+            return [{ affectedRows: 1 }, []];
         }
         if (/DELETE FROM variacoes_produtos WHERE produto_id/i.test(sql)) return [{ affectedRows: 1 }, []];
         if (/DELETE FROM produtos WHERE id = \? AND ativo = 0/i.test(sql)) {
@@ -62,7 +83,7 @@ const fakeDb = {
     promise() {
         return {
             getConnection: async () => conexao,
-            async query(sql) {
+            async query(sql, parametros) {
                 if (sql.includes("AS produtosSemEstoque")) {
                     consultaResumoDashboard = sql;
                     return [[{
@@ -77,6 +98,14 @@ const fakeDb = {
                         pedidosPendentes: "2",
                         pedidosConfirmados: "3"
                     }], []];
+                }
+                if (sql.includes("SELECT COUNT(*) AS total FROM movimentacoes_estoque")) {
+                    return [[{ total: "23" }], []];
+                }
+                if (sql.includes("FROM movimentacoes_estoque m")) {
+                    consultaMovimentacoes = sql;
+                    parametrosMovimentacoes = parametros || [];
+                    return [[], []];
                 }
                 if (sql.includes("FROM movimentacoes_estoque")) return [[], []];
                 throw new Error(`Consulta de teste inesperada: ${sql}`);
@@ -209,22 +238,29 @@ test("exclui produto inativo sem pedidos ou histórico", async () => {
     tamanhosExistentes = [];
 });
 
-test("impede excluir produto ativo ou com histórico vinculado", async () => {
+test("impede excluir produto ativo", async () => {
     produtoAtivoParaExclusao = 1;
     let res = resposta();
 
     await commerceController.excluirProduto({ params: { id: "3" } }, res);
     assert.equal(res.codigo, 409);
+});
 
+test("exclui produto inativo e os pedidos e histórico vinculados", async () => {
     produtoAtivoParaExclusao = 0;
     tamanhosExistentes = ["Único"];
     produtoTemHistorico = true;
-    res = resposta();
-    const totalExclusoes = produtosExcluidos.length;
+    const quantidadePedidosExcluidos = pedidosExcluidos.length;
+    const quantidadeExclusoes = produtosExcluidos.length;
+    const res = resposta();
 
     await commerceController.excluirProduto({ params: { id: "3" } }, res);
-    assert.equal(res.codigo, 409);
-    assert.equal(produtosExcluidos.length, totalExclusoes);
+    assert.equal(res.codigo, 200);
+    assert.equal(produtosExcluidos.length, quantidadeExclusoes + 1);
+    assert.deepEqual(pedidosExcluidos.slice(quantidadePedidosExcluidos), [7]);
+    assert.ok(historicosExcluidos.some(item => item.produtoId === 3));
+    assert.ok(historicosExcluidos.some(item => item.pedidoId === 7));
+    assert.ok(historicosExcluidos.some(item => item.itensPedidoId === 7));
     tamanhosExistentes = [];
     produtoTemHistorico = false;
 });
@@ -257,4 +293,26 @@ test("dashboard retorna os indicadores de produtos, estoque e pedidos do banco",
     );
     assert.match(consultaResumoDashboard, /NOT EXISTS/);
     assert.match(consultaResumoDashboard, /SUM\(estoque\) BETWEEN 1 AND 5/);
+});
+
+test("histórico de estoque retorna a página solicitada e limita a quantidade", async () => {
+    const res = resposta();
+
+    await commerceController.listarMovimentacoes({ query: { pagina: "2", limite: "10" } }, res);
+
+    assert.equal(res.codigo, 200);
+    assert.deepEqual(
+        { pagina: res.body.pagina, limite: res.body.limite, total: res.body.total, totalPaginas: res.body.totalPaginas },
+        { pagina: 2, limite: 10, total: 23, totalPaginas: 3 }
+    );
+    assert.match(consultaMovimentacoes, /LIMIT \? OFFSET \?/);
+    assert.deepEqual(parametrosMovimentacoes, [10, 10]);
+});
+
+test("histórico de estoque rejeita limites de página inválidos", async () => {
+    const res = resposta();
+
+    await commerceController.listarMovimentacoes({ query: { pagina: "1", limite: "101" } }, res);
+
+    assert.equal(res.codigo, 400);
 });

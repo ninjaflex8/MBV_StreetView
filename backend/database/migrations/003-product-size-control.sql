@@ -34,10 +34,16 @@ BEGIN
         JOIN categorias c ON c.id = p.categoria_id
         SET p.controla_tamanho = 0
         WHERE c.slug = 'acessorios'
+          AND EXISTS (
+              SELECT 1
+              FROM variacoes_produtos v
+              WHERE v.produto_id = p.id
+          )
           AND NOT EXISTS (
               SELECT 1
               FROM variacoes_produtos v
               WHERE v.produto_id = p.id
+                AND v.tamanho <> 'Único'
           );
     END IF;
 END$$
@@ -46,3 +52,22 @@ CALL mbv_migrate_product_size_control_20261101()$$
 DROP PROCEDURE mbv_migrate_product_size_control_20261101$$
 
 DELIMITER ;
+
+-- Bancos que já rodaram esta migração antes do seed de variações (002):
+-- os bonés nasceram com variação 'Único' e precisam de controla_tamanho = 0.
+-- Idempotente: só toca acessórios cujas variações existentes são todas 'Único'.
+UPDATE produtos p
+JOIN categorias c ON c.id = p.categoria_id
+SET p.controla_tamanho = 0
+WHERE c.slug = 'acessorios'
+  AND EXISTS (
+      SELECT 1
+      FROM variacoes_produtos v
+      WHERE v.produto_id = p.id
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM variacoes_produtos v
+      WHERE v.produto_id = p.id
+        AND v.tamanho <> 'Único'
+  );

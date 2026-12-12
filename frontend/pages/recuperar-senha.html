@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#F5F3EE">
+    <title>Recuperar senha | MBV StreetView</title>
+    <script src="../js/theme.js"></script>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body class="login-page">
+<a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+<noscript><p class="noscript-notice">Esta página precisa de JavaScript ativado para solicitar a redefinição de senha.</p></noscript>
+<main id="conteudo" class="login-container" tabindex="-1">
+    <p class="eyebrow">MBV STREETVIEW / SUA CONTA</p>
+    <h1>Esqueceu sua senha?</h1>
+    <p class="subtitle">Informe o e-mail da sua conta. Se ele estiver cadastrado, enviaremos um link seguro para redefinir a senha.</p>
+    <form id="forgotPasswordForm" autocomplete="on">
+        <div class="input-group">
+            <label for="forgotEmail">E-mail</label>
+            <input type="email" id="forgotEmail" name="email" placeholder="seu@email.com" maxlength="100" autocomplete="email" required>
+        </div>
+        <button id="forgotPasswordButton" type="submit">Enviar link de recuperação</button>
+        <p class="message" id="forgotPasswordMessage" role="status" aria-live="polite" aria-atomic="true"></p>
+    </form>
+    <a href="areadelogin.html" class="register-link">Voltar ao login</a>
+</main>
+<script src="../js/config.js" defer></script>
+<script src="../js/recuperar-senha.js" defer></script>
+</body>
+</html>

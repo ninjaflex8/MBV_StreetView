@@ -1,19 +1,25 @@
 (() => {
   "use strict";
 
-  const products = {
-    pain: { id: "pain", name: "Camiseta Pain", price: 55, image: "imagens/camisa_pain.jpg" },
-    brooklyn: { id: "brooklyn", name: "Camiseta do Brooklyn", price: 65, image: "imagens/camisa_brooklyn.jpg" },
-    galaxy: { id: "galaxy", name: "Camiseta Galaxy", price: 75, image: "imagens/camisa_desenho_coasta.jpg" },
-    anjelical: { id: "anjelical", name: "Camiseta Anjelical", price: 85, image: "imagens/camisa_anjo.jpg" },
-    "bone-street": { id: "bone-street", name: "Boné Street", price: 49, image: "imagens/bone_street.jpg" },
-    "bone-ossos": { id: "bone-ossos", name: "Boné Ossos", price: 49, image: "imagens/bone_bones.jpg" },
-    "jaqueta-nike": { id: "jaqueta-nike", name: "Jaqueta Nike", price: 199, image: "imagens/jaqueta_nike.jpg" },
-    zoro: { id: "zoro", name: "Camiseta Zoro One Piece", price: 59, image: "imagens/camisa_onepiace.jpg" }
-  };
+  // Catálogo estático (js/static-catalog.js): mesma vitrine do HTML.
+  // A API, quando responde, mescla os produtos reais (com variações e
+  // estoque) por cima destes em loadCatalog().
+  const products = {};
+  (Array.isArray(window.MBV_STATIC_PRODUCTS) ? window.MBV_STATIC_PRODUCTS : []).forEach(entry => {
+    products[entry.id] = {
+      id: entry.id,
+      name: entry.nome,
+      price: entry.preco,
+      image: entry.imagem,
+      description: entry.descricao || "",
+      categoria: entry.categoria,
+      controlsSize: entry.controlaTamanho !== false
+    };
+  });
 
   const money = value => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const imageUrlForBrowser = imageUrl => imageUrl?.startsWith("/uploads/")
+  const imageUrlForBrowser = imageUrl =>
+    imageUrl?.startsWith("/uploads/") || imageUrl?.startsWith("/imagens/")
       ? new URL(imageUrl, window.MBV_API_URL).href
       : imageUrl;
   const safeReadCart = () => {
@@ -58,6 +64,43 @@
   const mobileMenuToggle = document.getElementById("mobileMenuToggle");
   const navLinks = document.getElementById("mainNavLinks");
   let returnFocusTarget = null;
+
+  if (mobileMenuToggle && navLinks) {
+    function setMobileMenuOpen(open, restoreFocus = false) {
+      navLinks.classList.toggle("is-open", open);
+      mobileMenuToggle.setAttribute("aria-expanded", String(open));
+      mobileMenuToggle.setAttribute(
+        "aria-label",
+        open ? "Fechar menu de navegação" : "Abrir menu de navegação"
+      );
+      if (restoreFocus) mobileMenuToggle.focus();
+    }
+
+    mobileMenuToggle.addEventListener("click", () => {
+      const isOpen = mobileMenuToggle.getAttribute("aria-expanded") === "true";
+      setMobileMenuOpen(!isOpen);
+    });
+
+    navLinks.addEventListener("click", event => {
+      if (event.target.closest("a")) setMobileMenuOpen(false);
+    });
+
+    document.addEventListener("click", event => {
+      if (!navLinks.contains(event.target) && !mobileMenuToggle.contains(event.target)) {
+        setMobileMenuOpen(false);
+      }
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && mobileMenuToggle.getAttribute("aria-expanded") === "true") {
+        setMobileMenuOpen(false, true);
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 760) setMobileMenuOpen(false);
+    });
+  }
 
   function persistCart() {
     try {
@@ -341,21 +384,27 @@
 
   copyOrder.addEventListener("click", async () => {
     if (!cart.length) return;
-    if (cart.some(item => !products[item.id]?.variations?.some(entry => entry.id === item.variationId))) {
-      showFeedback("Há itens com variação indisponível. Remova-os e selecione novamente tamanho e cor na loja.");
-      return;
-    }
+    // Itens sem variação válida (ex.: catálogo estático, API fora do ar)
+    // não bloqueiam a cópia: o resumo sai com os dados estáticos e o aviso
+    // de estoque. Criar o pedido continua exigindo variação válida.
+    const itemsWithoutVariation = cart.filter(item =>
+      !products[item.id]?.variations?.some(entry => entry.id === item.variationId)
+    );
     const lines = cart.map(item => {
       const product = products[item.id];
-      const variation = product.variations.find(entry => entry.id === item.variationId);
+      if (!product) return `${item.quantity}x Produto fora do catálogo atual (${item.id})`;
+      const variation = product.variations?.find(entry => entry.id === item.variationId);
       const variantText = variation
           ? product.controlsSize
               ? ` (${item.size || variation.tamanho}, ${item.color || variation.cor})`
               : ` (${item.color || variation.cor})`
-          : "";
+          : " (variação a confirmar com a loja)";
       return `${item.quantity}x ${product.name}${variantText} — ${money(product.price * item.quantity)}`;
     });
-    const orderText = `PEDIDO — MBV STREETVIEW\n${lines.join("\n")}\n\nSubtotal: ${money(subtotal())}\n\nFrete e pagamento a combinar com a loja.`;
+    const stockWarning = itemsWithoutVariation.length
+        ? "\nEstoque indisponível — confirme com a loja.\n"
+        : "";
+    const orderText = `PEDIDO — MBV STREETVIEW\n${lines.join("\n")}\n\nSubtotal: ${money(subtotal())}\n${stockWarning}\nFrete e pagamento a combinar com a loja.`;
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(orderText);
@@ -370,7 +419,9 @@
         field.remove();
         if (!copied) throw new Error("Não foi possível copiar automaticamente.");
       }
-      showFeedback("Resumo copiado. Você pode enviá-lo ao atendimento da MBV.");
+      showFeedback(itemsWithoutVariation.length
+          ? "Resumo copiado. Estoque indisponível — confirme com a loja antes de fechar o pedido."
+          : "Resumo copiado. Você pode enviá-lo ao atendimento da MBV.");
     } catch (_) {
       showFeedback("Não foi possível copiar. Tente novamente em uma página segura.");
     }
@@ -426,6 +477,12 @@
 
   async function loadCatalog() {
     try {
+      await (window.MBV_API_READY || Promise.resolve());
+      if (!window.MBV_API_CONFIGURADA) {
+        catalogFeedback.textContent = "API não configurada: a loja exibe o catálogo estático. Para ativar compras, login e pedidos, configure a URL da API em frontend/config.json (veja o README).";
+        catalogFeedback.hidden = false;
+        return;
+      }
       const response = await fetch(`${window.MBV_API_URL}/produtos`, {
         headers: window.MBV_API_HEADERS || {}
       });
@@ -477,7 +534,10 @@
       catalogFeedback.textContent = "";
       catalogFeedback.hidden = true;
     } catch (error) {
-      catalogFeedback.textContent = `Não foi possível carregar o catálogo da API; os produtos já disponíveis continuam na página. ${error.message}`;
+      const detail = window.MBV_API_CONNECTION_ERROR_MESSAGE
+          ? window.MBV_API_CONNECTION_ERROR_MESSAGE(error)
+          : error.message;
+      catalogFeedback.textContent = `Não foi possível carregar o catálogo da API; os produtos já disponíveis continuam na página. ${detail}`;
       catalogFeedback.hidden = false;
     }
   }
@@ -492,6 +552,11 @@
 
   checkoutOrder.addEventListener("click", async () => {
     if (!cart.length || checkoutOrder.disabled) return;
+    await (window.MBV_API_READY || Promise.resolve());
+    if (!window.MBV_API_CONFIGURADA) {
+      showFeedback("API não configurada: não é possível criar pedidos. Configure a URL da API em frontend/config.json (veja o README).");
+      return;
+    }
     const authToken = localStorage.getItem("authToken");
     if (!authToken) {
       showFeedback("Entre na sua conta para criar um pedido.");
@@ -548,9 +613,18 @@
       cart = [];
       persistCart();
       renderCart();
-      showFeedback(`Pedido #${result.pedido.id} criado como pendente. Nenhum pagamento foi processado; o estoque será baixado após a confirmação administrativa.`);
+      cartFeedback.replaceChildren();
+      cartFeedback.append(document.createTextNode(
+        `Pedido #${result.pedido.id} criado como pendente. Nenhum pagamento foi processado; o estoque será baixado após a confirmação administrativa. `
+      ));
+      const ordersLink = document.createElement("a");
+      ordersLink.href = "pages/pedidos.html";
+      ordersLink.textContent = "Ver meus pedidos";
+      cartFeedback.append(ordersLink);
     } catch (error) {
-      showFeedback(error.message || "Não foi possível conectar à API. A sacola foi preservada; tente novamente.");
+      showFeedback(window.MBV_API_CONNECTION_ERROR_MESSAGE
+          ? window.MBV_API_CONNECTION_ERROR_MESSAGE(error)
+          : (error.message || "Não foi possível conectar à API. A sacola foi preservada; tente novamente."));
     } finally {
       checkoutOrder.disabled = cart.length === 0;
     }

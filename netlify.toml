@@ -1,2 +1,14 @@
 [build]
   publish = "frontend"
+
+# O frontend é estático (sem build): tudo em frontend/ é publicado,
+# incluindo frontend/config.json, que define a URL da API no deploy.
+# Sem config.json preenchido, o site publicado exibe só o catálogo
+# estático e desabilita as funções que dependem da API (ver README).
+
+# Evita que o navegador guarde uma URL de API antiga: ao trocar a API no
+# deploy, a próxima visita já lê o config.json atualizado.
+[[headers]]
+  for = "/config.json"
+  [headers.values]
+    Cache-Control = "no-cache"

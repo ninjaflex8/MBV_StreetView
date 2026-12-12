@@ -1,5 +1,6 @@
 require("dotenv").config();
 const express = require("express");
+const fs = require("node:fs");
 const path = require("node:path");
 const cors = require("cors");
 const db = require("../database/connection");
@@ -8,7 +9,14 @@ const adminRoutes = require("../routes/adminRoutes");
 const productRoutes = require("../routes/productRoutes");
 const orderRoutes = require("../routes/orderRoutes");
 const { PORT } = require("./config/envs");
+const { validarConfiguracao } = require("./config/validateEnv");
 const productImagesDirectory = process.env.PRODUCT_IMAGES_DIR || path.join(__dirname, "..", "uploads");
+const frontendDirectory = path.join(__dirname, "..", "..", "frontend");
+// Imagens do seed (frontend/imagens), servidas em /imagens para que as URLs
+// '/imagens/...' do seed resolvam pela API. Uploads novos continuam em
+// /uploads; em produção, sem o frontend junto à API, esta rota só existe
+// se o diretório estiver presente.
+const legacyImagesDirectory = path.join(__dirname, "..", "..", "frontend", "imagens");
 
 const app = express();
 app.disable("x-powered-by");
@@ -21,10 +29,16 @@ if (process.env.NODE_ENV !== "production") {
     if (!allowedOrigins.includes(origin)) allowedOrigins.push(origin);
   }
 }
+// Em desenvolvimento, qualquer http://localhost:<porta> ou
+// http://127.0.0.1:<porta> é aceito (a vitrine pode ser servida em outra
+// porta além da 5500 do Live Server). Em produção, só CORS_ORIGINS.
+const origemPermitidaEmDesenvolvimento = (origin) =>
+    process.env.NODE_ENV !== "production" &&
+    /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
 
 app.use(cors({
   origin: (origin, callback) => {
-    callback(null, !origin || allowedOrigins.includes(origin));
+    callback(null, !origin || allowedOrigins.includes(origin) || origemPermitidaEmDesenvolvimento(origin));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
@@ -48,52 +62,83 @@ app.use("/uploads", express.static(productImagesDirectory, {
   dotfiles: "deny",
   index: false
 }));
+if (fs.existsSync(legacyImagesDirectory)) {
+  app.use("/imagens", express.static(legacyImagesDirectory, {
+    fallthrough: false,
+    immutable: true,
+    maxAge: "1y",
+    dotfiles: "deny",
+    index: false
+  }));
+}
+if (process.env.NODE_ENV !== "production" && fs.existsSync(frontendDirectory)) {
+  app.use(express.static(frontendDirectory, {
+    dotfiles: "deny",
+    index: "index.html"
+  }));
+}
 app.use("/auth", authRoutes);
 app.use("/admin", adminRoutes);
 app.use("/produtos", productRoutes);
 app.use("/pedidos", orderRoutes);
 
+// O /health responde mesmo com o banco fora: o boot não depende mais do
+// MySQL. Enquanto a conexão não foi verificada, o status é "verificando";
+// depois, "ok" (200) ou "indisponivel" (503, degradado).
+let statusBanco = "verificando";
 app.get("/health", (_req, res) => {
-  res.status(200).json({ status: "ok" });
+  if (statusBanco === "ok") {
+    return res.status(200).json({ status: "ok", banco: "ok" });
+  }
+  if (statusBanco === "verificando") {
+    return res.status(200).json({ status: "degradado", banco: "verificando" });
+  }
+  return res.status(503).json({ status: "degradado", banco: "indisponivel" });
 });
 
-const missingProductionSettings = process.env.NODE_ENV === "production"
-    ? ["DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "JWT_SECRET", "CORS_ORIGINS"]
-        .filter((name) => !process.env[name])
-    : [];
+app.use((_req, res) => {
+  return res.status(404).json({ message: "Rota não encontrada." });
+});
 
-if (
-    process.env.NODE_ENV === "production" &&
-    process.env.JWT_SECRET &&
-    process.env.JWT_SECRET.length < 32
-) {
-  missingProductionSettings.push("JWT_SECRET (mínimo de 32 caracteres)");
-}
+app.use((err, _req, res, _next) => {
+  console.error("Erro não tratado:", err.code || err.message);
+  if (err.status === 404 || err.statusCode === 404) {
+    return res.status(404).json({ message: "Recurso não encontrado." });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ message: "Corpo da requisição inválido." });
+  }
+  return res.status(500).json({ message: "Erro interno do servidor." });
+});
 
-if (process.env.NODE_ENV === "production" && allowedOrigins.length === 0) {
-  missingProductionSettings.push("CORS_ORIGINS (ao menos uma origem)");
-}
-
-if (missingProductionSettings.length > 0) {
-  console.error(
-      `Configuração de produção incompleta: ${missingProductionSettings.join(", ")}.`
-  );
-  process.exitCode = 1;
-} else {
+function iniciarServidor() {
+  if (process.env.NODE_ENV !== "test") {
+    validarConfiguracao({ allowedOrigins });
+  }
+  app.listen(PORT, () => {
+    console.log(`Servidor rodando na porta ${PORT}`);
+  });
+  // Verificação do banco em segundo plano: o processo já está escutando e
+  // o /health reflete o resultado. O erro é logado com código + host/porta,
+  // sem expor a senha.
   db.getConnection((err, connection) => {
     if (err) {
-      console.error("Erro ao conectar ao MySQL:", err.message);
-      db.end((closeError) => {
-        if (closeError) console.error("Erro ao encerrar o pool MySQL:", closeError.message);
-      });
-      process.exitCode = 1;
+      statusBanco = "indisponivel";
+      console.error(
+          `Erro ao conectar ao MySQL [${err.code || "sem código"}] em ` +
+          `${process.env.DB_HOST || "host não configurado"}:${process.env.DB_PORT || 3306}: ${err.message}`
+      );
       return;
     }
-
     connection.release();
+    statusBanco = "ok";
     console.log("Conectado ao MySQL com sucesso!");
-    app.listen(PORT, () => {
-      console.log(`Servidor rodando na porta ${PORT}`);
-    });
   });
 }
+
+if (require.main === module) {
+  iniciarServidor();
+}
+
+module.exports = app;
+module.exports.iniciarServidor = iniciarServidor;

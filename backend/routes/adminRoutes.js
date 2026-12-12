@@ -27,5 +27,6 @@ router.patch("/variacoes/:id/estoque", commerceController.ajustarEstoque);
 router.get("/movimentacoes", commerceController.listarMovimentacoes);
 router.get("/pedidos", commerceController.listarPedidos);
 router.post("/pedidos/:id/confirmar", commerceController.confirmarPedido);
+router.post("/pedidos/:id/cancelar", commerceController.cancelarPedido);
 
 module.exports = router;

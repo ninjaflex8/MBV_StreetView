@@ -12,16 +12,41 @@
   const productImagePreview = document.getElementById("productImagePreview");
   const productImagePreviewImage = document.getElementById("productImagePreviewImage");
   const productImagePreviewName = document.getElementById("productImagePreviewName");
+  const confirmDialogElement = document.getElementById("adminConfirmDialog");
+  const confirmDialogTitle = document.getElementById("adminConfirmTitle");
+  const confirmDialogMessage = document.getElementById("adminConfirmMessage");
+  const confirmDialogAccept = document.getElementById("adminConfirmAccept");
   const money = value => Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   let categorias = [];
   let produtos = [];
   let produtoVariacoesId = null;
   let temporaryImageUrl = null;
+  let stockMovements = [];
+  let stockMovementsPage = 1;
+  let stockMovementsTotal = 0;
+  const stockMovementsPageSize = 10;
 
   function showMessage(text, error = false) {
     message.textContent = text;
     message.classList.toggle("is-error", error);
   }
+
+  function confirmAction({ title, message: details, confirmLabel = "Confirmar", danger = false }) {
+    confirmDialogTitle.textContent = title;
+    confirmDialogMessage.textContent = details;
+    confirmDialogAccept.textContent = confirmLabel;
+    confirmDialogAccept.classList.toggle("admin-danger-button", danger);
+    confirmDialogElement.showModal();
+    return new Promise(resolve => {
+      confirmDialogElement.addEventListener("close", () => {
+        resolve(confirmDialogElement.returnValue === "confirm");
+      }, { once: true });
+    });
+  }
+
+  confirmDialogElement.addEventListener("click", event => {
+    if (event.target === confirmDialogElement) confirmDialogElement.close("cancel");
+  });
 
   function setDefaultSizeOptionForCategory() {
     const category = document.getElementById("productCategory");
@@ -31,7 +56,7 @@
 
   function resolveImageUrl(imageUrl) {
     if (!imageUrl) return "";
-    if (imageUrl.startsWith("/uploads/")) {
+    if (imageUrl.startsWith("/uploads/") || imageUrl.startsWith("/imagens/")) {
       return new URL(imageUrl, window.MBV_API_URL).href;
     }
     if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
@@ -87,6 +112,7 @@
     try {
       response = await fetch(`${window.MBV_API_URL}${path}`, {
         ...options,
+        cache: "no-store",
         headers: {
           ...(options.body && !(options.body instanceof FormData)
               ? { "Content-Type": "application/json" }
@@ -224,6 +250,10 @@
       edit.addEventListener("click", () => editProduct(product));
       const deactivate = element("button", product.ativo ? "Desativar" : "Ativar", "admin-small-button");
       deactivate.type = "button";
+      deactivate.setAttribute(
+          "aria-label",
+          `${product.ativo ? "Desativar" : "Ativar"} ${product.nome} (ID ${product.id})`
+      );
       deactivate.addEventListener("click", async () => {
         try {
           await api(`/admin/produtos/${product.id}`, {
@@ -238,19 +268,36 @@
       });
       actions.append(variations, edit, deactivate);
       if (!product.ativo) {
-        const remove = element("button", "Excluir", "admin-small-button admin-danger-button");
+        const remove = element("button", "Excluir definitivamente", "admin-small-button admin-danger-button");
         remove.type = "button";
+        remove.setAttribute("aria-label", `Excluir definitivamente ${product.nome} (ID ${product.id})`);
         remove.addEventListener("click", async () => {
-          const confirmation = window.confirm(
-              `Excluir permanentemente o produto "${product.nome}"? Esta ação não pode ser desfeita. Produtos com pedidos ou histórico de estoque não podem ser excluídos.`
-          );
+          const confirmation = await confirmAction({
+            title: `Excluir produto #${product.id}?`,
+            message: `Confirme a exclusão permanente de "${product.nome}" (ID ${product.id}). Esta ação não pode ser desfeita.`,
+            confirmLabel: "Excluir produto",
+            danger: true
+          });
           if (!confirmation) return;
+          const confirmRelatedRecords = await confirmAction({
+            title: "Apagar também os registros vinculados?",
+            message: `A exclusão removerá permanentemente o histórico de estoque e todos os pedidos que contenham "${product.nome}" (ID ${product.id}), inclusive outros itens que estejam nesses pedidos. Não será possível recuperar esses dados.`,
+            confirmLabel: "Apagar tudo e excluir",
+            danger: true
+          });
+          if (!confirmRelatedRecords) return;
           try {
             await api(`/admin/produtos/${product.id}`, { method: "DELETE" });
-            await Promise.all([loadProducts(), loadDashboard()]);
-            showMessage("Produto excluído.");
+           produtos = produtos.filter(item => item.id !== product.id);
+           renderProducts();
+           showMessage(`"${product.nome}" (ID ${product.id}) foi excluído definitivamente.`);
+           try {
+             await Promise.all([loadProducts(), loadDashboard()]);
+           } catch (error) {
+             showMessage(`Produto excluído da tela, mas não foi possível atualizar os dados: ${error.message}`, true);
+           }
           } catch (error) {
-            showMessage(error.message, true);
+           showMessage(`"${product.nome}" (ID ${product.id}): ${error.message}`, true);
           }
         });
         actions.append(remove);
@@ -275,10 +322,88 @@
     showProductImagePreview(product.imagemUrl, product.imagemUrl ? "Imagem atual" : "");
     document.getElementById("productActive").checked = product.ativo;
     productHasSizes.checked = product.controlaTamanho;
-    document.getElementById("productSubmit").textContent = "Salvar alterações";
+    document.getElementById("productSubmit").textContent = "Salvar dados do produto";
     document.getElementById("productCancelEdit").hidden = false;
+    renderProductStockEditor(product);
     document.getElementById("productName").focus();
-    showMessage(`Editando ${product.nome}. As variações e o estoque são gerenciados separadamente.`);
+    showMessage(`Editando ${product.nome}. Você também pode ajustar o estoque de cada variação abaixo.`);
+  }
+
+  function renderProductStockEditor(product) {
+    const section = document.getElementById("productStockEditor");
+    const container = document.getElementById("productStockRows");
+    section.hidden = false;
+    if (!product.variacoes.length) {
+      container.replaceChildren(element("p", "Este produto ainda não tem variações de tamanho/cor para ajustar."));
+      return;
+    }
+
+    const rows = product.variacoes.map(variation => {
+      const row = element("div", null, "product-stock-row");
+      const variationSize = variation.tamanho || "Único";
+      const sizeLabel = ["único", "unico", "tamanho único", "tamanho unico"]
+          .includes(variationSize.trim().toLocaleLowerCase("pt-BR"))
+          ? "Tamanho único"
+          : variationSize;
+      const identity = element("div", null, "product-stock-identity");
+      identity.append(element("strong", `${sizeLabel} / ${variation.cor}`));
+      const current = element("div", null, "product-stock-current");
+      current.append(element("span", "Em estoque"), element("strong", String(variation.estoque)));
+      const quantityField = element("label", "Nova quantidade", "product-stock-quantity");
+      const quantity = document.createElement("input");
+      quantity.type = "number";
+      quantity.min = "0";
+      quantity.max = "1000000";
+      quantity.step = "1";
+      quantity.value = String(variation.estoque);
+      quantity.setAttribute("aria-label", `Nova quantidade para ${product.nome}, ${sizeLabel}, ${variation.cor}`);
+      quantityField.append(quantity);
+
+      const save = element("button", "Salvar", "admin-small-button product-stock-save");
+      save.type = "button";
+      quantity.addEventListener("input", () => {
+        save.textContent = "Salvar";
+      });
+      save.addEventListener("click", async () => {
+        const stock = quantity.valueAsNumber;
+        if (!Number.isSafeInteger(stock) || stock < 0 || stock > 1000000) {
+          showMessage("Informe uma quantidade inteira entre 0 e 1.000.000.", true);
+          quantity.focus();
+          return;
+        }
+        if (stock === variation.estoque) {
+          showMessage("A quantidade informada é igual ao estoque atual.");
+          return;
+        }
+        try {
+          save.disabled = true;
+          save.textContent = "Salvando…";
+          await api(`/admin/variacoes/${variation.id}/estoque`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              tipo: "ajuste",
+              estoque: stock,
+              observacao: "Ajuste feito na edição do produto"
+            })
+          });
+          variation.estoque = stock;
+          current.querySelector("strong").textContent = String(stock);
+          quantity.value = String(stock);
+          save.textContent = "Salvo";
+          await Promise.all([loadProducts(), loadDashboard()]);
+          showMessage(`Estoque de ${sizeLabel} / ${variation.cor} atualizado.`);
+        } catch (error) {
+          save.textContent = "Salvar";
+          showMessage(error.message, true);
+        } finally {
+          save.disabled = false;
+        }
+      });
+      row.append(identity, current, quantityField, save);
+      return row;
+    });
+
+    container.replaceChildren(...rows);
   }
 
   function clearProductForm() {
@@ -290,6 +415,8 @@
     showProductImagePreview("", "");
     document.getElementById("productSubmit").textContent = "Cadastrar produto";
     document.getElementById("productCancelEdit").hidden = true;
+    document.getElementById("productStockEditor").hidden = true;
+    document.getElementById("productStockRows").replaceChildren();
   }
 
   function openVariantManager(product) {
@@ -395,7 +522,12 @@
       const remove = element("button", "Remover", "admin-small-button");
       remove.type = "button";
       remove.addEventListener("click", async () => {
-        if (!window.confirm("Remover esta variação sem estoque e sem histórico de pedidos?")) return;
+        if (!await confirmAction({
+          title: "Remover variação?",
+          message: "Esta variação só pode ser removida se estiver sem estoque e sem histórico de pedidos.",
+          confirmLabel: "Remover variação",
+          danger: true
+        })) return;
         try {
           await api(`/admin/variacoes/${variation.id}`, { method: "DELETE" });
           await loadProducts();
@@ -453,7 +585,12 @@
       const remove = element("button", "Excluir", "admin-small-button");
       remove.type = "button";
       remove.addEventListener("click", async () => {
-        if (!window.confirm(`Excluir a categoria ${category.nome}?`)) return;
+        if (!await confirmAction({
+          title: "Excluir categoria?",
+          message: `Deseja excluir a categoria "${category.nome}"? Se houver produtos vinculados, a exclusão não será permitida.`,
+          confirmLabel: "Excluir categoria",
+          danger: true
+        })) return;
         try {
           await api(`/admin/categorias/${category.id}`, { method: "DELETE" });
           await loadCategories();
@@ -491,7 +628,11 @@
         const confirm = element("button", "Confirmar pedido e baixar estoque", "admin-small-button");
         confirm.type = "button";
         confirm.addEventListener("click", async () => {
-          if (!window.confirm("Confirmar este pedido? A operação registrará a saída do estoque. Isso não confirma pagamento.")) return;
+          if (!await confirmAction({
+            title: `Confirmar pedido #${order.id}?`,
+            message: "O pedido será marcado como confirmado e os itens serão descontados do estoque. Esta confirmação não representa a confirmação do pagamento.",
+            confirmLabel: "Confirmar pedido"
+          })) return;
           try {
             await api(`/admin/pedidos/${order.id}/confirmar`, { method: "POST" });
             await Promise.all([loadOrders(), loadDashboard()]);
@@ -506,13 +647,56 @@
     });
   }
 
-  async function loadMovements() {
-    const result = await api("/admin/movimentacoes");
-    document.getElementById("stockMovements").replaceChildren(
-        makeTable(["Data", "Produto / variação", "Tipo", "Quantidade", "Responsável"],
-            result.movimentacoes.length
-                ? result.movimentacoes.map(movementRow)
-                : [emptyRow(5, "Nenhuma movimentação registrada.")])
+  async function loadMovements(page = 1) {
+    const result = await api(`/admin/movimentacoes?pagina=${page}&limite=${stockMovementsPageSize}`);
+    stockMovements = result.movimentacoes;
+    stockMovementsPage = result.pagina;
+    stockMovementsTotal = result.total;
+    renderMovements();
+  }
+
+  function renderMovements() {
+    const container = document.getElementById("stockMovements");
+    const pageCount = Math.ceil(stockMovementsTotal / stockMovementsPageSize);
+    const start = (stockMovementsPage - 1) * stockMovementsPageSize;
+    const pagination = element("div", null, "stock-history-pagination");
+    const previous = element("button", "Anterior", "admin-small-button");
+    previous.type = "button";
+    previous.disabled = stockMovementsPage <= 1;
+    previous.addEventListener("click", async () => {
+      try {
+        await loadMovements(stockMovementsPage - 1);
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    });
+    const summary = element(
+        "span",
+        stockMovementsTotal
+            ? `${start + 1}–${start + stockMovements.length} de ${stockMovementsTotal} movimentações`
+            : "Nenhuma movimentação registrada.",
+        "stock-history-count"
+    );
+    summary.setAttribute("aria-live", "polite");
+    const next = element("button", "Próxima", "admin-small-button");
+    next.type = "button";
+    next.disabled = stockMovementsPage >= pageCount;
+    next.addEventListener("click", async () => {
+      try {
+        await loadMovements(stockMovementsPage + 1);
+      } catch (error) {
+        showMessage(error.message, true);
+      }
+    });
+    pagination.append(previous, summary, next);
+    container.replaceChildren(
+        pagination,
+        makeTable(
+            ["Data", "Produto / variação", "Tipo", "Quantidade", "Responsável"],
+            stockMovements.length
+                ? stockMovements.map(movementRow)
+                : [emptyRow(5, "Nenhuma movimentação registrada.")]
+        )
     );
   }
 

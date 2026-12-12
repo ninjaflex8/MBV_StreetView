@@ -44,6 +44,14 @@
     submitButton.setAttribute("aria-busy", "true");
     showMessage("Verificando seus dados...", "success");
 
+    await (window.MBV_API_READY || Promise.resolve());
+    if (!window.MBV_API_CONFIGURADA) {
+      showMessage("API não configurada. Configure a URL da API em frontend/config.json (veja o README).");
+      submitButton.disabled = false;
+      submitButton.removeAttribute("aria-busy");
+      return;
+    }
+
     let response;
     try {
       response = await fetch(`${window.MBV_API_URL}/auth/login`, {
@@ -54,8 +62,10 @@
         },
         body: JSON.stringify({ email, senha })
       });
-    } catch {
-      showMessage("Não foi possível conectar ao servidor. Confira a API e tente novamente.");
+    } catch (error) {
+      showMessage(window.MBV_API_CONNECTION_ERROR_MESSAGE
+          ? window.MBV_API_CONNECTION_ERROR_MESSAGE(error)
+          : "Não foi possível conectar ao servidor. Confira a API e tente novamente.");
       submitButton.disabled = false;
       submitButton.removeAttribute("aria-busy");
       return;

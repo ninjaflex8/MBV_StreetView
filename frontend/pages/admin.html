@@ -78,6 +78,11 @@
             <p class="admin-image-hint">Para acessórios, deixe desmarcado quando não houver tamanhos. Você pode ativar para anéis, pulseiras, meias ou outros itens com medidas. Não é possível desativar depois de cadastrar variações com tamanhos.</p>
             <label class="admin-checkbox"><input id="productActive" name="ativo" type="checkbox" checked> Produto ativo na loja</label>
             <p>Cadastre o produto sem presumir tamanhos ou cores. Depois, use “Variações / estoque” no catálogo para cadastrar apenas as combinações reais. A quantidade inicial de cada variação pode ser zero.</p>
+            <section id="productStockEditor" class="product-stock-editor" hidden aria-labelledby="productStockTitle">
+              <h3 id="productStockTitle">Editar quantidades em estoque</h3>
+              <p class="admin-image-hint">Altere uma variação por vez. Use “Salvar dados do produto” para os outros campos; o estoque é salvo nesta própria linha.</p>
+              <div id="productStockRows"></div>
+            </section>
             <div class="admin-form-actions">
               <button class="button button-dark" id="productSubmit" type="submit">Cadastrar produto</button>
               <button class="admin-secondary-button" id="productCancelEdit" type="button" hidden>Cancelar edição</button>
@@ -117,7 +122,10 @@
 
         <section class="admin-section" id="section-stock" aria-labelledby="stockTitle" hidden>
           <h2 id="stockTitle">Histórico de estoque</h2>
-          <div id="stockMovements" class="admin-table-wrap"></div>
+          <details class="admin-history">
+            <summary>Ver movimentações recentes</summary>
+            <div id="stockMovements"></div>
+          </details>
         </section>
       </div>
     </div>
@@ -128,6 +136,16 @@
     <p>Esta área é exclusiva para contas com perfil de administrador.</p>
     <a class="button button-dark" href="../index.html">Voltar à loja</a>
   </main>
+  <dialog id="adminConfirmDialog" class="admin-confirm-dialog" aria-labelledby="adminConfirmTitle" aria-describedby="adminConfirmMessage">
+    <div class="admin-confirm-icon" aria-hidden="true">!</div>
+    <p class="admin-confirm-eyebrow">CONFIRMAÇÃO</p>
+    <h2 id="adminConfirmTitle">Confirmar ação</h2>
+    <p id="adminConfirmMessage" class="admin-confirm-message"></p>
+    <form method="dialog" class="admin-confirm-actions">
+      <button class="admin-secondary-button" type="submit" value="cancel">Voltar</button>
+      <button id="adminConfirmAccept" class="button button-dark" type="submit" value="confirm">Confirmar</button>
+    </form>
+  </dialog>
   <script src="../js/config.js"></script>
   <script src="../js/admin.js"></script>
 </body>

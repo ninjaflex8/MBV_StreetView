@@ -23,6 +23,12 @@
       return;
     }
 
+    await (window.MBV_API_READY || Promise.resolve());
+    if (!window.MBV_API_CONFIGURADA) {
+      showMessage("API não configurada. Configure a URL da API em frontend/config.json (veja o README).", true);
+      return;
+    }
+
     try {
       const response = await fetch(`${window.MBV_API_URL}/pedidos`, {
         headers: {
@@ -68,7 +74,9 @@
       });
       showMessage("Pedidos carregados. Pedidos pendentes ainda não representam pagamento confirmado.");
     } catch (error) {
-      showMessage(error.message || "Não foi possível conectar à API.", true);
+      showMessage(window.MBV_API_CONNECTION_ERROR_MESSAGE
+          ? window.MBV_API_CONNECTION_ERROR_MESSAGE(error)
+          : (error.message || "Não foi possível conectar à API."), true);
     }
   }
 
